@@ -1,17 +1,19 @@
 package com.example.login;
 
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.Map;
+import android.content.Context;
+
+import com.example.login.data.UserRecord;
+import com.example.login.data.UserRepository;
+import com.example.login.data.room.RoomUserRepository;
+import com.example.login.data.sqlite.LegacyUserRepository;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class UserManager {
     public static final String FIXED_SMS_CODE = "123456";
-
-    private static final UserManager INSTANCE = new UserManager();
-
-    private final Map<String, User> userByUsername = new HashMap<>();
-
-    private final Map<String, User> userByPhone = new HashMap<>();
 
     public enum RegisterResult {
         SUCCESS,
@@ -19,73 +21,105 @@ public final class UserManager {
         DUP_PHONE
     }
 
-    private UserManager() {
-        // 初始化几个演示账号
-        registerUser("demo", "123456", "13800000000");
-        registerUser("xiaoming", "password", "13900000000");
+    public enum StorageBackend {
+        ROOM,
+        SQLITE
+    }
+
+    private static volatile UserManager INSTANCE;
+
+    private final ExecutorService diskExecutor = Executors.newSingleThreadExecutor();
+    private final UserRepository roomRepository;
+    private final UserRepository legacyRepository;
+    private UserRepository activeRepository;
+    private StorageBackend currentBackend = StorageBackend.ROOM;
+
+    private UserManager(Context context) {
+        Context appContext = context.getApplicationContext();
+        this.roomRepository = new RoomUserRepository(appContext);
+        this.legacyRepository = new LegacyUserRepository(appContext);
+        this.activeRepository = roomRepository;
+    }
+
+    public static void init(Context context) {
+        if (INSTANCE == null) {
+            synchronized (UserManager.class) {
+                if (INSTANCE == null) {
+                    INSTANCE = new UserManager(context);
+                }
+            }
+        }
     }
 
     public static UserManager getInstance() {
+        if (INSTANCE == null) {
+            throw new IllegalStateException("UserManager not initialized");
+        }
         return INSTANCE;
     }
 
+    public ExecutorService getDiskExecutor() {
+        return diskExecutor;
+    }
+
+    public void switchBackend(StorageBackend backend) {
+        if (backend == StorageBackend.SQLITE && legacyRepository == null) {
+            throw new IllegalStateException("Legacy SQLite repository is not ready");
+        }
+        if (backend == StorageBackend.ROOM) {
+            activeRepository = roomRepository;
+        } else {
+            activeRepository = legacyRepository;
+        }
+        currentBackend = backend;
+    }
+
+    public StorageBackend getCurrentBackend() {
+        return currentBackend;
+    }
+
     public RegisterResult registerUser(String username, String password, String phone) {
-        if (userByUsername.containsKey(username)) {
-            return RegisterResult.DUP_USERNAME;
-        }
-
-        if (userByPhone.containsKey(phone)) {
-            return RegisterResult.DUP_PHONE;
-        }
-
-        User user = new User(username, password, phone);
-        userByUsername.put(username, user);
-        userByPhone.put(phone, user);
-        return RegisterResult.SUCCESS;
+        return activeRepository.registerUser(username, password, phone);
     }
 
     public boolean verifyUsernamePassword(String username, String password) {
-        User user = userByUsername.get(username);
-        return user != null && user.password.equals(password);
+        UserRecord record = activeRepository.findByUsername(username);
+        return record != null && password.equals(record.getPassword());
     }
 
     public boolean verifyPhoneCode(String phone, String code) {
-        return userByPhone.containsKey(phone) && FIXED_SMS_CODE.equals(code);
+        return activeRepository.findByPhone(phone) != null && FIXED_SMS_CODE.equals(code);
     }
 
     public boolean hasPhone(String phone) {
-        return userByPhone.containsKey(phone);
+        return activeRepository.findByPhone(phone) != null;
     }
 
-    public void updaetPasswordByPhone(String phone, String newPassword) {
-        User user = userByPhone.get(phone);
-        if (user == null) {
-            return ;
-        }
-        user.password = newPassword;
+    public boolean updatePasswordByPhone(String phone, String newPassword) {
+        return activeRepository.updatePasswordByPhone(phone, newPassword);
     }
 
-    public User findByUsername(String username) {
-        return userByUsername.get(username);
+    public boolean updateAvatarPath(String username, String avatarPath) {
+        return activeRepository.updateAvatarPath(username, avatarPath);
     }
 
-    public User findByPhone(String phone) {
-        return userByPhone.get(phone);
+    public UserRecord findByUsername(String username) {
+        return activeRepository.findByUsername(username);
     }
 
-    public Map<String, User> snapshotUsers() {
-        return Collections.unmodifiableMap(userByUsername);
+    public UserRecord findByPhone(String phone) {
+        return activeRepository.findByPhone(phone);
     }
 
-    public static final class User {
-        public final String username;
-        public String password;
-        public final String phone;
-
-        private User(String username, String password, String phone) {
-            this.username = username;
-            this.password = password;
-            this.phone = phone;
+    public static void seedDemoData() {
+        UserManager manager = getInstance();
+        List<UserRecord> demos = Arrays.asList(
+                new UserRecord(0, "demo", "123456", "13800000000", null),
+                new UserRecord(0, "xiaoming", "password", "13900000000", null)
+        );
+        manager.roomRepository.seedDemoUsers(demos);
+        if (manager.legacyRepository != null) {
+            manager.legacyRepository.seedDemoUsers(demos);
         }
     }
 }

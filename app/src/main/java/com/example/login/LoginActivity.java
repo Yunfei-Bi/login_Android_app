@@ -3,15 +3,21 @@ package com.example.login;
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.widget.CheckBox;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
+import com.example.login.data.UserRecord;
+import com.example.login.storage.prefs.PreferencesStore;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.tabs.TabLayout;
 import com.google.android.material.textfield.TextInputEditText;
+
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
 
 /**
  * 展示手机号+验证码、用户名+密码 两种登录方式的示例
@@ -23,6 +29,13 @@ public class LoginActivity extends AppCompatActivity {
     private TextInputEditText etCode;
     private TextInputEditText etUsername;
     private TextInputEditText etPassword;
+    private CheckBox cbRememberUsername;
+    private CheckBox cbRememberPassword;
+    private CheckBox cbAutoLogin;
+    private UserManager userManager;
+    private ExecutorService executor;
+    private PreferencesStore preferencesStore;
+    private boolean restoringPrefs;
 
     /**
      * protected void onCreate(@Nullable Bundle savedInstanceState) 是 Activity 在创建时系统调用的入口，
@@ -35,8 +48,12 @@ public class LoginActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         // 把 res/layout/activity_login.xml 设置为当前界面。
         setContentView(R.layout.activity_login);
+        userManager = UserManager.getInstance();
+        executor = userManager.getDiskExecutor();
+        preferencesStore = PreferencesStore.getInstance(this);
 
         initViews(); // initViews(); 调用你自定义的方法来查找控件、设置监听、初始化数据等。
+        restorePreferences();
     }
 
     private void initViews() {
@@ -52,6 +69,45 @@ public class LoginActivity extends AppCompatActivity {
         MaterialButton btnPasswordLogin = findViewById(R.id.btn_password_login);
         TextView tvForgotPassword = findViewById(R.id.tv_forgot_password);
         TextView tvGoRegister = findViewById(R.id.tv_go_register);
+        cbRememberUsername = findViewById(R.id.cb_remember_username);
+        cbRememberPassword = findViewById(R.id.cb_remember_password);
+        cbAutoLogin = findViewById(R.id.cb_auto_login);
+
+        cbRememberUsername.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (restoringPrefs) {
+                return;
+            }
+            if (!isChecked && cbAutoLogin.isChecked()) {
+                cbAutoLogin.setChecked(false);
+            }
+        });
+        cbRememberPassword.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (restoringPrefs) {
+                return;
+            }
+            // 勾选“记住密码”时必须同时记住账号
+            if (isChecked && !cbRememberUsername.isChecked()) {
+                cbRememberUsername.setChecked(true);
+            }
+            // 取消“记住密码”时，同时取消自动登录
+            if (!isChecked && cbAutoLogin.isChecked()) {
+                cbAutoLogin.setChecked(false);
+            }
+        });
+        cbAutoLogin.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (restoringPrefs) {
+                return;
+            }
+            // 自动登录要求同时记住账号和密码
+            if (isChecked) {
+                if (!cbRememberUsername.isChecked()) {
+                    cbRememberUsername.setChecked(true);
+                }
+                if (!cbRememberPassword.isChecked()) {
+                    cbRememberPassword.setChecked(true);
+                }
+            }
+        });
 
         // TabLayout 选中事件：切换“手机号登录 / 密码登录”两组表单
         tabLayout.addOnTabSelectedListener(new TabLayout.OnTabSelectedListener() {
@@ -102,14 +158,19 @@ public class LoginActivity extends AppCompatActivity {
             return;
         }
 
-        UserManager manager = UserManager.getInstance();
-        if (manager.verifyPhoneCode(phone, code)) {
-            UserManager.User user = manager.findByPhone(phone);
-            showToast("登录成功");
-            navigateToHome(user != null ? user.username : phone);
-        } else {
-            showToast("验证码错误或手机号未注册");
-        }
+        executor.execute(() -> {
+            UserRecord user = userManager.findByPhone(phone);
+            boolean success = user != null && UserManager.FIXED_SMS_CODE.equals(code);
+            runOnUiThread(() -> {
+                if (success) {
+                    showToast("登录成功");
+                    persistLoginPreferences(user.getUsername());
+                    navigateToHome(user.getUsername());
+                } else {
+                    showToast("验证码错误或手机号未注册");
+                }
+            });
+        });
     }
 
     private void handlePasswordLogin() {
@@ -121,12 +182,65 @@ public class LoginActivity extends AppCompatActivity {
             return;
         }
 
-        UserManager manager = UserManager.getInstance();
-        if (manager.verifyUsernamePassword(username, password)) {
-            showToast("登录成功");
-            navigateToHome(username);
+        executor.execute(() -> {
+            boolean success = userManager.verifyUsernamePassword(username, password);
+            runOnUiThread(() -> {
+                if (success) {
+                    showToast("登录成功");
+                    persistLoginPreferences(username);
+                    navigateToHome(username);
+                } else {
+                    showToast("用户名或密码错误");
+                }
+            });
+        });
+    }
+
+    private void restorePreferences() {
+        restoringPrefs = true;
+        boolean remember = preferencesStore.isRememberUsername();
+        cbRememberUsername.setChecked(remember);
+        if (remember) {
+            etUsername.setText(preferencesStore.getLastUsername());
+        }
+        boolean rememberPassword = preferencesStore.isRememberPassword();
+        cbRememberPassword.setChecked(rememberPassword);
+        if (rememberPassword) {
+            etPassword.setText(preferencesStore.getLastPassword());
+        }
+        boolean autoLogin = preferencesStore.isAutoLogin();
+        cbAutoLogin.setChecked(autoLogin);
+        restoringPrefs = false;
+
+        if (autoLogin) {
+            String savedUsername = preferencesStore.getLastUsername();
+            String token = preferencesStore.getLoginToken();
+            if (!TextUtils.isEmpty(savedUsername) && !TextUtils.isEmpty(token)) {
+                showToast("检测到自动登录设置，正在跳转...");
+                navigateToHome(savedUsername);
+            }
+        }
+    }
+
+    private void persistLoginPreferences(String username) {
+        boolean remember = cbRememberUsername.isChecked();
+        boolean rememberPassword = cbRememberPassword.isChecked();
+        boolean autoLogin = cbAutoLogin.isChecked();
+        preferencesStore.setRememberUsername(remember);
+        if (remember) {
+            preferencesStore.setLastUsername(username);
+        }
+        preferencesStore.setRememberPassword(rememberPassword);
+        if (!rememberPassword) {
+            preferencesStore.clearLastPassword();
         } else {
-            showToast("用户名或密码错误");
+            // 仅在用户名密码登录场景下才有密码可记，这里从输入框读取
+            String currentPassword = getTrimmedText(etPassword);
+            preferencesStore.setLastPassword(currentPassword);
+        }
+        preferencesStore.setAutoLogin(autoLogin);
+        if (autoLogin) {
+            preferencesStore.setLoginToken(UUID.randomUUID().toString());
         }
     }
 

@@ -10,17 +10,24 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.textfield.TextInputEditText;
 
+import java.util.concurrent.ExecutorService;
+
 public class RegisterActivity extends AppCompatActivity {
 
     private TextInputEditText etUsername;
     private TextInputEditText etPhone;
     private TextInputEditText etPassword;
     private TextInputEditText etConfirmPassword;
+    private UserManager userManager;
+    private ExecutorService executor;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView((R.layout.activity_register));
+
+        userManager = UserManager.getInstance();
+        executor = userManager.getDiskExecutor();
 
         etUsername = findViewById(R.id.et_register_username);
         etPhone = findViewById(R.id.et_register_phone);
@@ -53,9 +60,13 @@ public class RegisterActivity extends AppCompatActivity {
             return ;
         }
 
-        // UserManager 是自己定义的包，不要到入成系统的包
-        UserManager manager = UserManager.getInstance();
-        UserManager.RegisterResult result = manager.registerUser(username, password, phone);
+        executor.execute(() -> {
+            UserManager.RegisterResult result = userManager.registerUser(username, password, phone);
+            runOnUiThread(() -> handleRegisterResult(result));
+        });
+    }
+
+    private void handleRegisterResult(UserManager.RegisterResult result) {
         if (result == UserManager.RegisterResult.SUCCESS) {
             showToast("注册成功，请返回登陆");
             finish();
@@ -63,8 +74,10 @@ public class RegisterActivity extends AppCompatActivity {
             showToast("用户名已存在，请换一个");
         } else if (result == UserManager.RegisterResult.DUP_PHONE) {
             showToast("手机号已注册，请直接登录");
+        } else {
+            showToast("未知错误");
         }
-}
+    }
 
     private static String getTrimmedText(TextInputEditText editText) {
         return editText == null || editText.getText() == null

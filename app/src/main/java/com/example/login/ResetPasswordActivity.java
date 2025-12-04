@@ -10,16 +10,23 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.textfield.TextInputEditText;
 
+import java.util.concurrent.ExecutorService;
+
 
 public class ResetPasswordActivity extends AppCompatActivity {
     private TextInputEditText etPhone;
     private TextInputEditText etCode;
     private TextInputEditText etNewPassword;
+    private UserManager userManager;
+    private ExecutorService executor;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_reset_password);
+
+        userManager = UserManager.getInstance();
+        executor = userManager.getDiskExecutor();
 
         etPhone = findViewById(R.id.et_reset_phone);
         etCode = findViewById(R.id.et_reset_code);
@@ -49,20 +56,29 @@ public class ResetPasswordActivity extends AppCompatActivity {
             return ;
         }
 
-        UserManager manager = UserManager.getInstance();
-        if (!manager.hasPhone(phone)) {
-            showToast("手机号未注册，请先注册账号");
-            return ;
-        }
-
-        if (!UserManager.FIXED_SMS_CODE.equals(code)) {
-            showToast("验证码错误");
-            return ;
-        }
-
-        manager.updaetPasswordByPhone(phone, newPassword);
-        showToast("密码重置成功，请使用新密码登录");
-        finish();
+        executor.execute(() -> {
+            boolean hasPhone = userManager.hasPhone(phone);
+            boolean codeValid = UserManager.FIXED_SMS_CODE.equals(code);
+            if (!hasPhone || !codeValid) {
+                runOnUiThread(() -> {
+                    if (!hasPhone) {
+                        showToast("手机号未注册，请先注册账号");
+                    } else {
+                        showToast("验证码错误");
+                    }
+                });
+                return;
+            }
+            boolean updated = userManager.updatePasswordByPhone(phone, newPassword);
+            runOnUiThread(() -> {
+                if (updated) {
+                    showToast("密码重置成功，请使用新密码登录");
+                    finish();
+                } else {
+                    showToast("密码重置失败，请稍后再试");
+                }
+            });
+        });
     }
 
     private static String getTrimmedText(TextInputEditText editText) {
