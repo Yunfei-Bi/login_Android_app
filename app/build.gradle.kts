@@ -41,6 +41,8 @@ dependencies {
     implementation(libs.activity)
     implementation(libs.constraintlayout)
     implementation(libs.lifecycle.runtime)
+    implementation(libs.recyclerview)
+    implementation(libs.cardview)
 
     implementation(libs.room.runtime)
     annotationProcessor(libs.room.compiler)

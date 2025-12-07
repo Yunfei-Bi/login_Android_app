@@ -17,6 +17,12 @@ public interface UserDao {
     @Query("SELECT * FROM users WHERE phone = :phone LIMIT 1")
     UserEntity findByPhone(String phone);
 
+    @Query("SELECT * FROM users")
+    java.util.List<UserEntity> getAllUsers();
+
+    @Query("SELECT * FROM users WHERE id = :id LIMIT 1")
+    UserEntity findById(long id);
+
     @Query("UPDATE users SET password = :newPassword WHERE phone = :phone")
     int updatePasswordByPhone(String phone, String newPassword);
 

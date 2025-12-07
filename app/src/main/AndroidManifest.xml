@@ -38,6 +38,18 @@
         <activity
             android:name=".RegisterActivity"
             android:exported="false"/>
+        <activity
+            android:name=".ExternalDataActivity"
+            android:exported="false"
+            android:label="外部数据查询" />
+        <activity
+            android:name=".GalleryActivity"
+            android:exported="false"
+            android:label="相册照片" />
+        <provider
+            android:name=".provider.UserContentProvider"
+            android:authorities="com.example.login.provider"
+            android:exported="true" />
     </application>
 
 </manifest>

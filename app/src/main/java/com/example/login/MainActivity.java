@@ -75,6 +75,18 @@ public class MainActivity extends AppCompatActivity {
         selectAvatarButton = findViewById(R.id.btn_select_avatar);
         saveAvatarButton = findViewById(R.id.btn_save_avatar);
 
+        Button externalDataButton = findViewById(R.id.btn_external_data);
+        externalDataButton.setOnClickListener(v -> {
+            Intent intent = new Intent(this, ExternalDataActivity.class);
+            startActivity(intent);
+        });
+
+        Button galleryButton = findViewById(R.id.btn_gallery);
+        galleryButton.setOnClickListener(v -> {
+            Intent intent = new Intent(this, GalleryActivity.class);
+            startActivity(intent);
+        });
+
         Button logoutButton = findViewById(R.id.btn_logout);
         logoutButton.setOnClickListener(v -> {
             // 退出登录时清掉自动登录状态和 token，下次回到登录页不再自动跳转
